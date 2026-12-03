@@ -106,6 +106,8 @@ body:has(.homepage-hero) {
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #ebeee6;
   background-image: none;
+  // The globe's overhanging canvas must not make the page scroll sideways on phones.
+  overflow-x: clip;
 }
 
 body:has(.homepage-hero) footer.footer {
@@ -122,6 +124,9 @@ body:has(.homepage-hero) .navbar-title {
 }
 
 .homepage-hero {
+  // Above the pinned flock track, which sits under the page content.
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: center;
@@ -407,6 +412,10 @@ body:has(.homepage-hero) .navbar-title {
 }
 
 .globe-wrap {
+  // The globe's canvas overhangs its box on every side, so the globe can be drawn large
+  // (see GLOBE_FILL in my_globe.gl.js) without its atmosphere meeting the canvas edges,
+  // which would show as a square.
+  --globe-bleed: 14%;
   position: relative;
   isolation: isolate;
   width: 100%;
@@ -425,10 +434,9 @@ body:has(.homepage-hero) .navbar-title {
 }
 
 #Earth {
-  position: relative;
+  position: absolute;
+  inset: calc(-1 * var(--globe-bleed));
   z-index: 1;
-  width: 100%;
-  height: 100%;
   cursor: grab;
 }
 
@@ -468,6 +476,16 @@ body:has(.homepage-hero) .navbar-title {
 .globe-caption-hint {
   color: #8f9e99;
   font-size: 0.8125rem;
+}
+
+// The homepage flock's pinned GPS-style tracks, under the page content.
+.homepage-flock-trace {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 // Decorative homepage intro. It sits above the globe but below readable content,

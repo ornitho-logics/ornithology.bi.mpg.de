@@ -1,12 +1,15 @@
 // https://threejs.org/docs/#examples/en/controls/OrbitControls
 // https://github.com/vasturiano/globe.gl/issues/8
 
-import { FLOCK_CONFIG, startFlockIntro } from "./flock.js?v=2026-12-03f";
+import { FLOCK_CONFIG, pinFlockTrace, startFlockIntro } from "./flock.js?v=2026-12-03r";
 
 const globe_path = "./CONTENT/main/basemap.webp";
 const sites_path = "./CONTENT/data/study_sites.csv";
 
 const map_center = { lat: 40, lng: -65, altitude: 1.75 };
+// Globe radius on screen as a share of half its box (.globe-wrap). The canvas overhangs
+// the box (--globe-bleed in styles.scss) so the atmosphere has room around the sphere.
+const GLOBE_FILL = 0.95;
 
 const study_sites = ([site, species, lat, lng, url, size, color]) => ({
   site,
@@ -156,9 +159,20 @@ function resizeGlobe() {
 
 resizeGlobe();
 
+// Camera altitude (in globe radii) at which the sphere fills GLOBE_FILL of its box.
+function fittedAltitude() {
+  const box = earthEl.parentElement.getBoundingClientRect();
+  const canvas = earthEl.getBoundingClientRect();
+  if (!box.height || !canvas.height) return map_center.altitude;
+
+  const share = GLOBE_FILL * (box.height / canvas.height);
+  const tanHalfFov = Math.tan((world.camera().fov * Math.PI) / 360);
+  return Math.sqrt(1 + 1 / (share * tanHalfFov) ** 2) - 1;
+}
+
 requestAnimationFrame(() => {
   resizeGlobe();
-  world.pointOfView(map_center, 0);
+  world.pointOfView({ ...map_center, altitude: fittedAltitude() }, 0);
 });
 
 new ResizeObserver(() => {
@@ -187,6 +201,14 @@ if (typeof motionQuery.addEventListener === "function") {
   motionQuery.addListener(handleMotionPreferenceChange);
 }
 
+// The globe's box on screen (viewport px): centre and half-size. Unlike globeCircle it
+// ignores zoom, so it anchors the flock's tracks.
+function globeBox() {
+  const rect = earthEl.parentElement.getBoundingClientRect();
+  if (!rect.height) return null;
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, r: rect.height / 2 };
+}
+
 // The globe's outline on screen (viewport px), so the flock can fly behind it.
 function globeCircle() {
   const rect = earthEl.getBoundingClientRect();
@@ -212,6 +234,7 @@ function maybeStartFlockIntro() {
 
     flockHandle = startFlockIntro({
       getGlobe: globeCircle,
+      getAnchor: globeBox,
       onPass: () => {
         flockPassed = true;
         maybeStartAutomaticRotation();
@@ -224,9 +247,16 @@ function maybeStartFlockIntro() {
         flockPassed = true;
       }
       flockHandle = null;
+      pinTrace(outcome.trace);
       maybeStartAutomaticRotation();
     });
   }));
+}
+
+// Keep the flock's GPS-style tracks on the page. They are anchored to the globe's box,
+// so they follow the layout but stay put when the globe is zoomed.
+function pinTrace(fixes) {
+  pinFlockTrace(fixes, { getAnchor: globeBox });
 }
 
 if (!pageLoaded) {
