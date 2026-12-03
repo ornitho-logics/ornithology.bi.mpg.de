@@ -1,5 +1,3 @@
-The __Department of Ornithology__ conducts research in behavioural ecology of birds.
-We ask how sexual selection acts as a driver of biodiversity. We study the processes that underlie sexual selection and their consequences <span class="text-fade">for the evolution of behavioural and life-history traits</span> {{read-more}}
-<br>
-The Department of Ornithology is a highly international group of behavioural ecologists led by
-[Prof. Dr. Bart Kempenaers](https://www.bi.mpg.de/2403173/kempenaers-page)
+We study the processes behind sexual selection in birds and their consequences for the evolution of behaviour and life-history traits, following individual birds in free-living populations, from the Arctic tundra to the braided rivers of New Zealand.
+
+<p class="intro-attribution">Our international group of behavioural ecologists is led by <strong><a href="https://www.bi.mpg.de/2403173/kempenaers-page">Prof. Dr. Bart Kempenaers</a></strong></p>

@@ -1,132 +1,72 @@
 ---
+description: "The Department of Ornithology studies sexual selection in birds and its consequences for the evolution of behaviour and life-history traits."
 page-layout: custom
 lightbox: false
 ---
 
-<!-- Scripts-->
-```{=HTML} 
-
+```{=HTML}
 <script src="./js/jquery.js?v=2026-01-11"></script>
 <script src="./js/d3js-dvs.js?v=2026-01-11"></script>
 <script src="./js/index-array-by.js?v=2026-01-11"></script>
-
-
 <script src="./js/globe.gl.js?v=2026-01-11"></script>
-<script type="module" src="./js/my_globe.gl.js?v=2026-10-01">  </script>
-
+<script type="module" src="./js/my_globe.gl.js?v=2026-12-03f"></script>
 <script src="./js/bootbox.js?v=2026-01-11"></script>
 <script src="./js/marked.js?v=2026-01-11"></script>
+
+<section class="globe-page homepage-hero" aria-labelledby="homepage-title">
+  <div class="homepage-copy">
+    <p class="homepage-eyebrow">Behavioural ecology · Sexual selection · Movement ecology</p>
+    <h1 id="homepage-title">Department of<br>Ornithology</h1>
+    <p class="homepage-lead">How does sexual selection drive biodiversity?</p>
+
 ```
 
+::: {#intro_start .intro}
+{{< include CONTENT/main/intro_start.md >}}
+:::
 
+```{=HTML}
+    <button type="button" class="show-read-more homepage-read-more" aria-haspopup="dialog">
+      <span class="read-more-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+      </span>
+      <span class="read-more-text">
+        <span class="read-more-title">About our research</span>
+        <span class="read-more-meta">Our questions, methods and people</span>
+      </span>
+    </button>
 
-
-
-<!-- content: globe, dude, text -->
-```{=HTML} 
-
-<div class="container-fluid mpcbc-container">
-  <div class="d-flex align-items-center">
-    <img src="./logo/MPCBC.svg" class="navbar-logo">
-    <a href="https://www.uct.bi.mpg.de"
-       class="navbar-title text-decoration-none"
-       target="_blank">
-      MPUCT Centre for Behaviour and Coevolution
+    <a class="homepage-affiliation"
+       href="https://www.uct.bi.mpg.de"
+       target="_blank"
+       rel="noopener">
+      <img src="./logo/MPCBC.svg" alt="" width="48" height="48">
+      <span>MPUCT Centre for<br>Behaviour and Coevolution</span>
     </a>
   </div>
-</div>
 
-
-<div class="container" >
-
-
-<div class="container-fluid globe-page">
-
-  <div class="globe-wrap">
-    <div id="Earth"></div>
-  </div>
-
-  <div id="intro_start" class="intro"></div>
-<!--
-<div id="dude" class="d-none d-lg-block">
-  <img
-    id="dude-img"
-    src="./CONTENT/main/dutchdude.webp"
-    class="img-fluid img-right"
-    data-toggle="tooltip"
-    data-bs-html="true"
-    title="
-      Explore our field studies by pushing <i class='fas fa-circle'></i> on the Globe! <br>
-      Points are locations of {{< var N_birds >}} individuals from {{< var N_species >}} shorebird species we've tracked.
-    "
-  >
-</div> -->
-
-
-
-</div>
-
-</div>
-
-
-```
-
-
-<!-- before body ends-->
-```{=HTML} 
-
+  <figure class="homepage-globe" aria-label="Interactive globe of our field study sites">
+    <div class="globe-wrap">
+      <div id="Earth"></div>
+    </div>
+    <figcaption class="globe-caption">
+      <span class="globe-caption-title">Explore our field studies</span>
+      <span class="globe-caption-fact">1,355 tracked birds of 16 shorebird species</span>
+      <span class="globe-caption-hint">Drag to rotate · Select a location</span>
+    </figcaption>
+  </figure>
+</section>
 
 <script>
-$(document).ready(function() {
-  $('#dude-img').tooltip({
-    html: true,
-    placement: 'top',
-    trigger: 'hover focus',
-    container: 'body',
-    template: `
-      <div class="tooltip dude-tooltip" role="tooltip">
-        <div class="arrow"></div>
-        <div class="tooltip-inner"></div>
-      </div>
-    `
-  });
-});
-</script>
-
-<script>
-
-$.get('/CONTENT/main/intro_start.md', function(txt) {
-    const htmlContent = marked.parse(txt);
-    $('#intro_start').html(htmlContent);
-    
-});
-
-</script>
-
-
-<!-- intro text as modal -->
- 
-<script>
-
-$.get('./CONTENT/main/intro_start.md', function(txt) {
-  const readMore = `
-    <button type="button" class="show-read-more read-more-inline" aria-label="Read more">
-      <i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
-    </button>
-  `;
-
-  const htmlContent = marked.parse(txt).replace('{{read-more}}', readMore);
-  $('#intro_start').html(htmlContent);
-});
-
-
-$(document).on('click', '#intro_start .show-read-more', function(e) {
+$(document).on('click', '.homepage-read-more', function(e) {
   e.preventDefault();
   e.stopPropagation();
 
   $.get('./CONTENT/main/intro.md', function(introText) {
     bootbox.alert({
       animate: false,
+      className: 'research-dialog',
+      title: 'About our research',
       scrollable: true,
       size: 'xl',
       centerVertical: true,
@@ -139,12 +79,5 @@ $(document).on('click', '#intro_start .show-read-more', function(e) {
     });
   });
 });
-
-
 </script>
-
-
-
-
-
 ```

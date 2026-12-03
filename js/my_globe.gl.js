@@ -1,9 +1,9 @@
 // https://threejs.org/docs/#examples/en/controls/OrbitControls
 // https://github.com/vasturiano/globe.gl/issues/8
 
-import { FLOCK_CONFIG, startFlockIntro } from "./flock.js?v=2026-10-02";
+import { FLOCK_CONFIG, startFlockIntro } from "./flock.js?v=2026-12-03f";
 
-const globe_path = "./CONTENT/main/basemap.png";
+const globe_path = "./CONTENT/main/basemap.webp";
 const sites_path = "./CONTENT/data/study_sites.csv";
 
 const map_center = { lat: 40, lng: -65, altitude: 1.75 };
@@ -187,6 +187,19 @@ if (typeof motionQuery.addEventListener === "function") {
   motionQuery.addListener(handleMotionPreferenceChange);
 }
 
+// The globe's outline on screen (viewport px), so the flock can fly behind it.
+function globeCircle() {
+  const rect = earthEl.getBoundingClientRect();
+  const camera = world.camera();
+  const radius = world.getGlobeRadius();
+  const distance = camera.position.length();
+  if (!rect.height || distance <= radius) return null;
+
+  const halfFov = (camera.fov * Math.PI) / 360;
+  const r = (rect.height / 2) * (radius / Math.sqrt(distance * distance - radius * radius)) / Math.tan(halfFov);
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, r };
+}
+
 function maybeStartFlockIntro() {
   if (flockScheduled || reducedMotion || hasUserInteracted || !pageLoaded || !globeReady || !sitesReady) {
     return;
@@ -198,6 +211,7 @@ function maybeStartFlockIntro() {
     if (reducedMotion || hasUserInteracted) return;
 
     flockHandle = startFlockIntro({
+      getGlobe: globeCircle,
       onPass: () => {
         flockPassed = true;
         maybeStartAutomaticRotation();
@@ -246,7 +260,8 @@ Promise.all([
     .labelsTransitionDuration(250)
 
     .onLabelHover(d => {
-      earthEl.style.cursor = d ? "pointer" : "move";
+      // Clear the inline cursor so the stylesheet's grab/grabbing cursor applies again.
+      earthEl.style.cursor = d ? "pointer" : "";
     })
 
     .onLabelClick(d => {
@@ -260,14 +275,12 @@ Promise.all([
           closeButton: false,
 
           onShow: function() {
-            $("#intro_start").hide();
-            $("#dude").css("opacity", "0.05");
+            $(".homepage-copy").css("opacity", "0.15");
             $("#Earth").css("opacity", "0.05");
           },
 
           onHide: function() {
-            $("#intro_start").show();
-            $("#dude").css("opacity", "1");
+            $(".homepage-copy").css("opacity", "1");
             $("#Earth").css("opacity", "1");
           },
 
