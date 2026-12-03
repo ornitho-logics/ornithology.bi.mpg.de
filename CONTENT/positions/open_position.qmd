@@ -7,7 +7,11 @@ image: ./../main/ico.png
 ---
 
 <h4>
-Are you interested in bird behavioural ecology? Do you have experience with fieldwork? Do you enjoy data analysis and writing? Do you want to avoid the “noise” and focus on the science? Consider joining us as a PhD student or post-doctoral researcher! We provide a friendly working environment in a “field station” setting away from the city hype. We are an international and multicultural team. We like to have fun and be productive. 
+Are you interested in bird behavioural ecology? Do you have experience with fieldwork? Do you enjoy data analysis and writing? Do you want to avoid the “noise” and focus on the science?
+
+While we currently have no open positions, we are always interested in hearing from outstanding and highly motivated prospective PhD students and postdoctoral researchers. We are open to exploring opportunities to work together, including through external funding.
+
+We provide a friendly working environment in a “field station” setting away from the city hype. We are an international and multicultural team. We like to have fun and be productive. 
 </h4>
 
 Contact us at [sekretariat.kempenaers@bi.mpg.de](mailto:sekretariat.kempenaers@bi.mpg.de).

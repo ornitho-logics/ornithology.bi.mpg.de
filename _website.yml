@@ -39,3 +39,7 @@ website:
 
     - text: "{{< fa brands github>}} "
       href: https://github.com/ornitho-logics/
+
+    - icon: rss
+      href: news.xml
+      aria-label: Subscribe to news via RSS

@@ -1,5 +1,6 @@
 ---
 listing:
+  feed: true
   contents: 
     - "CONTENT/news/*/*.qmd"
   categories: true
