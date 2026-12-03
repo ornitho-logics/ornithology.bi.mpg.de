@@ -3,7 +3,11 @@
 
 import { FLOCK_CONFIG, pinFlockTrace, startFlockIntro } from "./flock.js?v=2026-12-03r";
 
+// Both made by R/globe_tracks.R.
 const globe_path = "./CONTENT/main/basemap.webp";
+const bump_path = "./CONTENT/main/bump.webp";
+// Relief on top of the shading baked into the texture; it catches the light as the globe turns.
+const BUMP_SCALE = 15;
 const sites_path = "./CONTENT/data/study_sites.csv";
 
 const map_center = { lat: 40, lng: -65, altitude: 1.75 };
@@ -137,6 +141,7 @@ const world = Globe({
   waitForGlobeReady: true
 })(earthEl)
   .globeImageUrl(globe_path)
+  .bumpImageUrl(bump_path)
   .backgroundColor("rgba(0, 0, 0, 0)")
 
   // cleaner, less technical look
@@ -147,6 +152,8 @@ const world = Globe({
   .atmosphereColor("#9cc0b7")
   .atmosphereAltitude(0.18)
   .onGlobeReady(handleGlobeReady);
+
+world.globeMaterial().bumpScale = BUMP_SCALE;
 
 function resizeGlobe() {
   const { width, height } = earthEl.getBoundingClientRect();

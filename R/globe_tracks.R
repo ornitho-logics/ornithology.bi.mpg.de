@@ -1,6 +1,6 @@
 # NOTES
-# Builds the globe basemap (CONTENT/main/basemap.webp) and the N_birds / N_species
-#   counts in _variables.yml.
+# Builds the globe texture (CONTENT/main/basemap.webp), its bump map (CONTENT/main/bump.webp,
+#   used by js/my_globe.gl.js) and the N_birds / N_species counts in _variables.yml.
 # Telemetry sources, in order of priority (tags and data overlap between them):
 #   1. KINEIS.doppler   : all points
 #   2. ARGOS2.locations : only outside the KINEIS time window of the same tag
@@ -10,7 +10,12 @@
 #   + DRUID.GPS (GPS tags).
 # Species are taken from tracking_meta.capture_deployments, ARGOS2.project_list and
 #   ARGOS.project_list (tag IDs are re-used, so matching is done on the deployment date).
-# DEM: NOAA ETOPO (2 arc-min) via marmap; downloaded once and cached in ~/etopo.
+# Not bird data, dropped: points recorded before a tag's first known deployment, and all
+#   points at the tag manufacturer (Microwave Telemetry, Columbia MD: tests of new and
+#   refurbished tags).
+# Map: shaded relief (NOAA ETOPO 2022, ice-sheet surface, downloaded once at texture size
+#   and cached in ~/etopo) + tracks drawn as faint glowing lines of one colour, so brightness
+#   shows how heavily an area is used. The site's orange is left to the clickable study sites.
 
 #! Packages, settings
 
@@ -19,13 +24,19 @@ require(data.table)
 require(rnaturalearth)
 require(sf)
 require(terra)
-require(marmap)
 
+W <- 4096 # texture size: equirectangular, 2:1
+H <- 2048
 OUT_WEBP <- "./CONTENT/main/basemap.webp"
+OUT_BUMP <- "./CONTENT/main/bump.webp"
 OUT_VARS <- "./_variables.yml"
 LC_OK <- as.character(0:3) # Argos/Kineis location classes kept
 MAX_SPEED <- 100 # km/h
 OVERLAP_BUFFER <- 1 # days added to each side of a higher-priority time window
+MTI <- c(lon = -76.85, lat = 39.2) # Microwave Telemetry Inc., Columbia, MD
+MTI_RADIUS <- 25 # km
+SEG_MAX_DAYS <- 7 # consecutive fixes further apart (in time or space) are not joined
+SEG_MAX_KM <- 2500
 
 
 #! Functions
@@ -68,6 +79,39 @@ speed_filter <- function(x, max_speed = MAX_SPEED) {
   x[is.na(speed_kmh) | speed_kmh < max_speed][, speed_kmh := NULL]
 }
 
+# drop out-and-back spikes (single outlying fixes) from tracks x (bird, date, lon, lat)
+drop_spikes <- function(x, km = 300, passes = 2) {
+  setorder(x, bird, date)
+  for (k in seq_len(passes)) {
+    x[, `:=`(
+      a = haversine_km(data.table::shift(lon), data.table::shift(lat), lon, lat),
+      b = haversine_km(lon, lat, data.table::shift(lon, -1), data.table::shift(lat, -1)),
+      c = haversine_km(data.table::shift(lon), data.table::shift(lat), data.table::shift(lon, -1), data.table::shift(lat, -1))
+    ), by = bird]
+    x <- x[is.na(a) | is.na(b) | !(a > km & b > km & c < 0.3 * pmin(a, b))]
+  }
+  x[, c("a", "b", "c") := NULL]
+}
+
+# consecutive fixes of the same bird -> line segments (lon0, lat0, lon, lat);
+#   segments crossing the antimeridian are drawn twice, once on each side of the map
+track_segments <- function(x) {
+  setorder(x, bird, date)
+  x[, `:=`(
+    lon0 = data.table::shift(lon), lat0 = data.table::shift(lat),
+    hours = as.numeric(difftime(date, data.table::shift(date), units = "hours"))
+  ), by = bird]
+  s <- x[!is.na(lon0)][, km := haversine_km(lon0, lat0, lon, lat)]
+  s <- s[hours <= SEG_MAX_DAYS * 24 & km < SEG_MAX_KM & km / hours <= MAX_SPEED, .(lon0, lat0, lon, lat)]
+  s[, dx := lon - lon0]
+  w <- s[abs(dx) > 180]
+  rbind(
+    s[abs(dx) <= 180],
+    w[, .(lon0, lat0, lon = lon - 360 * sign(dx), lat, dx)],
+    w[, .(lon0 = lon0 + 360 * sign(dx), lat0, lon, lat, dx)]
+  )[, dx := NULL]
+}
+
 
 # DATA: base layers
 # Natural Earth, cached in ~/naturalearth (downloaded on first use)
@@ -76,25 +120,28 @@ ne_get <- function(type) {
   tryCatch(do.call(ne_load, args), error = function(e) do.call(ne_download, args))
 }
 land <- ne_get("land") |> sf::st_geometry()
-oceans <- ne_get("ocean") |> sf::st_geometry()
-rivers <- ne_get("rivers_lake_centerlines") |>
-  dplyr::filter(featurecla == "River" & scalerank < 6) |>
-  sf::st_geometry()
+lakes <- ne_get("lakes") |> sf::st_geometry()
 
-# ETOPO, 2 arc-min (same resolution as ETOPO2v2c); keep = TRUE caches the download
+# ETOPO 2022 (60 arc-sec, ice-sheet surface), resampled by NOAA to the texture grid
 dir.create('~/etopo', showWarnings = FALSE)
-options(timeout = max(1800, getOption("timeout")))
-dem <- getNOAA.bathy(
-  lon1 = -180,
-  lon2 = 180,
-  lat1 = -90,
-  lat2 = 90,
-  resolution = 2,
-  keep = TRUE,
-  path = path.expand('~/etopo')
-) |>
-  marmap::as.raster() |>
-  terra::rast()
+dem_file <- path.expand(sprintf('~/etopo/etopo2022_surface_%dx%d.tif', W, H))
+if (!file.exists(dem_file)) {
+  options(timeout = max(1800, getOption("timeout")))
+  download.file(
+    paste0(
+      "https://gis.ngdc.noaa.gov/arcgis/rest/services/DEM_mosaics/DEM_all/ImageServer/exportImage?",
+      "bbox=-180,-90,180,90&bboxSR=4326&imageSR=4326&size=", W, ",", H,
+      "&format=tiff&pixelType=F32&interpolation=+RSP_BilinearInterpolation&compression=LZ77",
+      "&renderingRule=%7B%22rasterFunction%22:%22none%22%7D",
+      "&mosaicRule=%7B%22where%22:%22Name=%27ETOPO_2022_v1_60s_surface%27%22%7D&f=image"
+    ),
+    dem_file,
+    mode = "wb"
+  )
+}
+dem <- rast(dem_file)
+crs(dem) <- "EPSG:4326"
+stopifnot(nrow(dem) == H, ncol(dem) == W, ext(dem) == ext(-180, 180, -90, 90))
 
 
 # DATA: deployments (tag -> species)
@@ -104,6 +151,7 @@ dep <- rbind(
   dbq(q = "SELECT CAST(ID AS CHAR) id, species, start_date start FROM ARGOS2.project_list"),
   dbq(q = "SELECT CAST(ID AS CHAR) id, species, start_date start FROM ARGOS.project_list")
 )
+first_dep <- dep[!is.na(start), .(first_dep = min(start)), by = id]
 dep[is.na(start), start := as.POSIXct("1900-01-01")]
 dep <- unique(dep, by = c("id", "start"))
 setkey(dep, id, start)
@@ -168,9 +216,14 @@ dr[, src := "DRUID"]
 pp <- rbind(ag, dr, use.names = TRUE)
 pp <- pp[between(lat, -90, 90) & between(lon, -180, 180)]
 
+# not bird data: tests before the first known deployment (1 day of slack for time zones)
+#   and at the manufacturer (also catches refurbished tags and tags without deployment data)
+pp <- merge(pp, first_dep, by = "id", all.x = TRUE)
+pp <- pp[is.na(first_dep) | date >= first_dep - 86400][, first_dep := NULL]
+pp <- pp[haversine_km(lon, lat, MTI["lon"], MTI["lat"]) >= MTI_RADIUS]
+
 pp[, date := lubridate::round_date(date, "45 minutes")]
-pp <- unique(pp, by = c("id", "date")) |>
-  sf::st_as_sf(coords = c("lon", "lat"), crs = 4326)
+pp <- unique(pp, by = c("id", "date"))
 
 
 # EXPORT: _variables.yml
@@ -183,54 +236,73 @@ vars
 
 
 #- COLORS
-dem_col <- c("#14342c", "#2f3e46", "#344d50", "#537970") # |> rev()
-land_border_col <- "#769991e8"
-ocean_col <- "#5b469b29"
-river_col <- "#344d50"
-ids_col_ramp <- scales::colour_ramp(
-  c("#ffe1a8", "#afc99e", "#c78970", "#e6a851")
-)
-
-sp <- unique(na.omit(pp$species))
-unknown_sp_col <- "#e8e3d3" # tags without a known species
-# scales::show_col(ids_col_ramp(seq(0, 1, length = length(sp))))
-
-ids_col <- data.table(
-  species = forcats::fct_relevel(sp, "PESA", after = 0) |> levels()
-)
-ids_col[, species := forcats::fct_relevel(species, "REPH", after = 5)]
-ids_col[, col := ids_col_ramp(seq(0, 1, length = length(species)))]
-pp$col <- NULL
-pp <- merge(pp, ids_col, all.x = TRUE)
-pp$col[is.na(pp$col)] <- unknown_sp_col
+# from the site palette: page #28303a, sage #9cc0b7, ink #ebeee6 (accent #e66119 = study sites)
+ocean_col <- c("#34454f", "#27333d", "#1f2830", "#192027") # shelf -> abyss
+land_col <- c("#323e39", "#3a4640", "#45504a", "#59625b", "#747a72") # lowland -> high / ice
+coast_col <- adjustcolor("#9cc0b7", 0.45)
+lake_border_col <- adjustcolor("#9cc0b7", 0.25)
+track_col <- "#f6ecd6"
 
 
 #+ MAP
-# rendered at 2x then downscaled to 4096 x 2048 webp
+# relief: depth tints at sea, elevation tints on land, multiplied by a hillshade
+z <- values(dem)[, 1]
+is_land <- values(rasterize(vect(land), dem, field = 1, background = 0))[, 1] == 1 &
+  values(rasterize(vect(lakes), dem, field = 1, background = 0))[, 1] == 0
+
+# hillshade: NW key light + W fill light, relief exaggerated for the global scale
+dem_x <- dem * 12
+slope <- terrain(dem_x, "slope", unit = "radians")
+aspect <- terrain(dem_x, "aspect", unit = "radians")
+hs <- 0.7 * shade(slope, aspect, angle = 40, direction = 315) +
+  0.3 * shade(slope, aspect, angle = 40, direction = 255)
+hs <- values(hs)[, 1]
+hs[is.na(hs)] <- sin(40 * pi / 180) # flat
+rm(dem_x, slope, aspect)
+
+rgbv <- matrix(0, nrow = length(z), ncol = 3)
+rgbv[is_land, ] <- colorRamp(land_col, space = "Lab")((pmin(pmax(z[is_land], 0), 4500) / 4500)^0.6)
+rgbv[!is_land, ] <- colorRamp(ocean_col, space = "Lab")(sqrt(pmin(pmax(-z[!is_land], 0), 7000) / 7000))
+rgbv <- pmin(rgbv * ifelse(is_land, 0.5 + 0.75 * hs, 0.9 + 0.16 * hs), 255) / 255 # flat ground ~ x1
+
+relief <- array(0, dim = c(H, W, 3))
+for (k in 1:3) relief[, , k] <- matrix(rgbv[, k], nrow = H, ncol = W, byrow = TRUE)
+rm(rgbv, hs)
+
+# tracks: a re-used tag ID is a different bird
+segs <- pp[, .(bird = paste(id, species), date, lon, lat)] |>
+  drop_spikes() |>
+  track_segments()
+
 tmp_png <- tempfile(fileext = ".png")
-ragg::agg_png(tmp_png, width = 4096 * 2, height = 2048 * 2)
+ragg::agg_png(tmp_png, width = W, height = H, background = ocean_col[4])
+par(mar = c(0, 0, 0, 0))
+plot.new()
+plot.window(c(-180, 180), c(-90, 90), xaxs = "i", yaxs = "i")
 
-terra::plot(
-  dem,
-  mar = c(0, 0, 0, 0),
-  maxcell = 5000000,
-  legend = FALSE,
-  buffer = FALSE,
-  axes = FALSE,
-  breakby = "cases",
-  col = colorRampPalette(dem_col)(20)
-)
+rasterImage(relief, -180, -90, 180, 90, interpolate = TRUE)
 
-plot(oceans, add = TRUE, border = NA, lwd = 3, col = ocean_col)
+plot(land, add = TRUE, border = coast_col, col = NA, lwd = 1.1)
+plot(lakes, add = TRUE, border = lake_border_col, col = NA, lwd = 0.6)
 
-plot(land, add = TRUE, border = land_border_col, lwd = 3, col = NA)
-
-plot(rivers, add = TRUE, col = river_col, border = NA, size = 0.2)
-
-plot(sf::st_geometry(pp), col = pp$col, add = TRUE, pch = 20, cex = 1.5)
+# glow (wide, faint) -> body -> core; overlapping lines add up, so busy flyways shine
+with(segs, {
+  segments(lon0, lat0, lon, lat, col = adjustcolor(track_col, 0.010), lwd = 7)
+  segments(lon0, lat0, lon, lat, col = adjustcolor(track_col, 0.025), lwd = 2.6)
+  segments(lon0, lat0, lon, lat, col = adjustcolor(track_col, 0.14), lwd = 0.8)
+})
 
 dev.off()
 
 # ImageMagick (system)
-system2("convert", c(tmp_png, "-resize", "4096x2048", "-quality", "80", OUT_WEBP))
+system2("convert", c(tmp_png, "-quality", "88", OUT_WEBP))
+unlink(tmp_png)
+
+
+#+ BUMP MAP
+# elevation (sqrt, so lowland relief shows too), flat sea; half the texture size is plenty
+bump <- sqrt(pmin(pmax(z, 0), 6000) / 6000)
+tmp_png <- tempfile(fileext = ".png")
+png::writePNG(matrix(bump, nrow = H, ncol = W, byrow = TRUE), tmp_png)
+system2("convert", c(tmp_png, "-resize", "50%", "-quality", "90", OUT_BUMP))
 unlink(tmp_png)
