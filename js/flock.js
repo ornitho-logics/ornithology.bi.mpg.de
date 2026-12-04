@@ -80,6 +80,13 @@ export const FLOCK_CONFIG = Object.freeze({
   traceLineAlpha: 0.12,
   traceNodeAlpha: 0.22,
   traceNodeRadius: 2,
+  // The tracks are drawn as a few hundred batched paths, not one stroke per segment and
+  // one fill per node (thousands a frame, which made the page stutter). Segments and
+  // nodes are batched by alpha, in traceAlphaLevels steps (finer than the canvas can
+  // show), and by track: tracks in different groups still add up where they overlap
+  // (the soft band); within one batch an overlap is drawn once.
+  traceAlphaLevels: 24,
+  traceBatchGroups: 8,
   sizeRange: [2.4, 4.6],
   wingbeatRange: [4, 7],
   rotationRampDuration: 100,
@@ -126,23 +133,39 @@ function makeBird(index, clusterCount, clusterOffsets, clusterLateral, settings)
     lateralFrequency: randomBetween(settings.lateralFrequencyRange[0], settings.lateralFrequencyRange[1]),
     phase: randomBetween(0, TAU),
     wingPhase: randomBetween(0, TAU),
-    wingPhaseOffset: randomBetween(0.25, 1.15),
     wingFrequency: randomBetween(settings.wingbeatRange[0], settings.wingbeatRange[1]),
     bankPhase: randomBetween(0, TAU),
     size: lerp(settings.sizeRange[0], settings.sizeRange[1], 0.25 + depth * 0.75),
+    depth,
     opacity: lerp(0.46, 0.9, depth),
     bellyRgb: hexToRgb(settings.bellyPalette[index % settings.bellyPalette.length]),
-    backRgb: hexToRgb(settings.backPalette[index % settings.backPalette.length])
+    backRgb: hexToRgb(settings.backPalette[index % settings.backPalette.length]),
+    // The pose, set by updateFlock every frame (see there).
+    progress: 0,
+    visible: false,
+    front: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    scale: 0,
+    angle: 0,
+    pitch: 0,
+    turn: 0,
+    wingBank: 0,
+    wobble: 0,
+    tone: 0.5,
+    flap: 0,
+    fold: 0
   };
 }
 
+// Adds a wing to the current path. It changes the transform: reset it afterwards.
 function traceCalidrisWing(context, side, flap, fold, bank) {
   const a = flap + side * bank;
   const projection = side * Math.cos(a) * 0.9 - Math.sin(a) * 0.436;
   const tipX = -0.7 - 0.18 * fold;
   const tipY = 2.65 - 0.48 * fold;
 
-  context.save();
   context.transform(1, 0, -0.1 * Math.sin(a), projection, 0, 0);
 
   // Preserve path winding so overlapping parts form one silhouette.
@@ -162,11 +185,23 @@ function traceCalidrisWing(context, side, flap, fold, bank) {
   }
 
   context.closePath();
-  context.restore();
 }
 
-// tone: 0 = dark back towards the viewer, 1 = pale belly, 0.5 = level flight.
-function drawBird(context, bird, x, y, scale, angle, seconds, wingBank, flockAlpha, devicePixelRatio, tone, settings) {
+// Fill colours by packed rgb, so a frame does not build a colour string per bird.
+const colorCache = new Map();
+function rgbString(r, g, b) {
+  const key = (r << 16) | (g << 8) | b;
+  let color = colorCache.get(key);
+  if (color === undefined) {
+    color = `rgb(${r}, ${g}, ${b})`;
+    colorCache.set(key, color);
+  }
+  return color;
+}
+
+// The wingbeat at a time: flap (wing angle, +0.78 raised to -0.78 lowered) and fold
+// (0 spread, 1 folded at mid-upstroke). The downstroke takes 44% of the cycle.
+function updateWingbeat(bird, seconds) {
   const cycle = (seconds * bird.wingFrequency + bird.wingPhase / TAU) % 1;
 
   const downstroke = cycle < 0.44;
@@ -174,32 +209,45 @@ function drawBird(context, bird, x, y, scale, angle, seconds, wingBank, flockAlp
     ? cycle / 0.44
     : (cycle - 0.44) / 0.56;
 
-  const flap = (downstroke ? 1 : -1)
+  bird.flap = (downstroke ? 1 : -1)
     * 0.78
     * Math.cos(Math.PI * stroke);
 
-  const fold = downstroke
+  bird.fold = downstroke
   ? 0
   : Math.sin(Math.PI * stroke) ** 2;
 
-  const bank = wingBank
-    + 0.04 * Math.sin(bird.bankPhase + seconds * 0.8);
+  bird.wobble = 0.04 * Math.sin(bird.bankPhase + seconds * 0.8);
+}
 
-  const billTip = 1.02 + (bird.billLength ?? 0.7);
-  const billDrop = bird.billDrop ?? 0.1;
+// Draws a bird at the pose updateFlock left on it.
+// tone: 0 = dark back towards the viewer, 1 = pale belly, 0.5 = level flight.
+function drawBird(context, bird, flockAlpha, devicePixelRatio, settings) {
+  const { x, y, scale, angle, tone, flap, fold } = bird;
+  const bank = bird.wingBank + bird.wobble;
+
+  const billTip = 1.72;
+  const billDrop = 0.1;
 
   const pixelScale = scale * devicePixelRatio;
   const cos = Math.cos(angle) * pixelScale;
   const sin = Math.sin(angle) * pixelScale;
-  context.setTransform(cos, sin, -sin, cos, x * devicePixelRatio, y * devicePixelRatio);
-  const [backR, backG, backB] = bird.backRgb;
-  const [bellyR, bellyG, bellyB] = bird.bellyRgb;
+  const offsetX = x * devicePixelRatio;
+  const offsetY = y * devicePixelRatio;
+  context.setTransform(cos, sin, -sin, cos, offsetX, offsetY);
+  const { backRgb, bellyRgb } = bird;
   context.globalAlpha = Math.min(1, bird.opacity * flockAlpha * lerp(settings.backAlpha, settings.bellyAlpha, tone));
-  context.fillStyle = `rgb(${Math.round(lerp(backR, bellyR, tone))}, ${Math.round(lerp(backG, bellyG, tone))}, ${Math.round(lerp(backB, bellyB, tone))})`;
+  context.fillStyle = rgbString(
+    Math.round(lerp(backRgb[0], bellyRgb[0], tone)),
+    Math.round(lerp(backRgb[1], bellyRgb[1], tone)),
+    Math.round(lerp(backRgb[2], bellyRgb[2], tone))
+  );
   context.beginPath();
 
   traceCalidrisWing(context, -1, flap, fold, bank);
+  context.setTransform(cos, sin, -sin, cos, offsetX, offsetY);
   traceCalidrisWing(context, 1, flap, fold, bank);
+  context.setTransform(cos, sin, -sin, cos, offsetX, offsetY);
 
   // Short, gently rounded tail.
   context.moveTo(-0.65, -0.18);
@@ -208,14 +256,14 @@ function drawBird(context, bird, x, y, scale, angle, seconds, wingBank, flockAlp
   context.quadraticCurveTo(-1.38, 0, -1.24, -0.24);
   context.closePath();
 
-  // Continuous body, short neck, and head.
+  // Stocky Calidris body, the neck drawn in, and head.
   context.moveTo(-1, 0);
-  context.bezierCurveTo(-0.78, -0.28, -0.15, -0.36, 0.23, -0.28);
-  context.quadraticCurveTo(0.4, -0.23, 0.56, -0.18);
-  context.bezierCurveTo(0.67, -0.34, 0.99, -0.29, 1.03, -0.1);
-  context.quadraticCurveTo(1.14, 0.02, 1, 0.16);
-  context.bezierCurveTo(0.86, 0.3, 0.62, 0.23, 0.54, 0.14);
-  context.bezierCurveTo(0.18, 0.4, -0.6, 0.31, -1, 0);
+  context.bezierCurveTo(-0.78, -0.44, -0.15, -0.54, 0.23, -0.4);
+  context.quadraticCurveTo(0.42, -0.3, 0.56, -0.22);
+  context.bezierCurveTo(0.67, -0.36, 0.99, -0.31, 1.04, -0.1);
+  context.quadraticCurveTo(1.15, 0.02, 1, 0.17);
+  context.bezierCurveTo(0.86, 0.32, 0.62, 0.27, 0.54, 0.2);
+  context.bezierCurveTo(0.18, 0.56, -0.6, 0.46, -1, 0);
   context.closePath();
 
   // Fine bill with a slight terminal droop.
@@ -249,7 +297,8 @@ function screenPath(width, height) {
 }
 
 // Point and (per-radian) screen tangent on the tilted orbit around the globe.
-// depth is +1 nearest the viewer, -1 directly behind the globe.
+// depth is +1 nearest the viewer, -1 directly behind the globe; z (and its rate dz) is
+// the same in px towards the viewer, for an orbit tilted by asin(tilt).
 function orbitAt(angle, path, route) {
   const { globe, radius, tilt } = path;
   const sin = Math.sin(angle);
@@ -259,6 +308,8 @@ function orbitAt(angle, path, route) {
   route.dx = radius * cos;
   route.dy = -radius * tilt * sin;
   route.depth = cos;
+  route.z = radius * path.depthScale * cos;
+  route.dz = -radius * path.depthScale * sin;
 }
 
 // Route around the globe: rise from the lower left, arc across the top of the page, then
@@ -271,6 +322,7 @@ function globePath(width, height, globe, settings) {
     globe,
     radius: globe.r * settings.orbitRadius,
     tilt: settings.orbitTilt,
+    depthScale: Math.sqrt(Math.max(0, 1 - settings.orbitTilt ** 2)),
     from,
     to
   };
@@ -304,6 +356,7 @@ function globePath(width, height, globe, settings) {
     path.split = entryLength / (entryLength + orbitLength);
   }
   path.joinDepth = join.depth;
+  path.joinZ = join.z;
   return path;
 }
 
@@ -323,11 +376,13 @@ function bezierAt(t, curve, route) {
   route.dy = da * (p1.y - p0.y) + db * (p2.y - p1.y) + dc * (p3.y - p2.y);
 }
 
-// Fills route with position, tangent, depth (-1..1, 0 = neutral) and orbit share
-// (0 before the orbit, rising to 1 at its end).
+// Fills route with position, tangent, depth (-1..1, 0 = neutral; z and dz in px) and
+// orbit share (0 before the orbit, rising to 1 at its end).
 function routeAt(progress, path, route) {
   const t = clamp(progress, 0, 1);
   route.depth = 0;
+  route.z = 0;
+  route.dz = 0;
   route.entry = 0;
   route.orbit = 0;
 
@@ -340,6 +395,8 @@ function routeAt(progress, path, route) {
     const s = t / path.split;
     bezierAt(s, path.curve, route);
     route.depth = path.joinDepth * s * s;
+    route.z = path.joinZ * s * s;
+    route.dz = 2 * path.joinZ * s;
     route.entry = s;
     return;
   }
@@ -385,92 +442,120 @@ function makeFix(x, y, anchor) {
   return fix;
 }
 
-// The birds' tracks: a line and nodes each, transparent at both ends. tracks holds
-// { fixes, head } (head: live position the line runs on to, or null). offset shifts
-// viewport px into the canvas's space; with clipGlobe the globe's disc is left clear.
-function drawTrace(context, tracks, globe, anchor, settings, { offsetX = 0, offsetY = 0, clipGlobe = false, width, height, alpha: reveal = 1 }) {
-  if (reveal <= 0.002) return;
-  context.save();
-  if (clipGlobe && globe) {
-    context.beginPath();
-    context.rect(0, 0, width, height);
-    context.arc(globe.x + offsetX, globe.y + offsetY, globe.r, 0, TAU);
-    context.clip("evenodd");
+/**
+ * Walks the birds' tracks (each { fixes, head }; head: the live position the line runs
+ * on to, or null), calling visit(trackIndex, index, x, y, weight, isFix) for each point
+ * in order. weight (0-1) fades each track in and out at its ends (traceFadeShare). offset
+ * shifts viewport px into the caller's space. A track's line joins consecutive points;
+ * its nodes sit at the fixes.
+ */
+export function forEachTracePoint(tracks, anchor, settings, offsetX, offsetY, visit) {
+  const edge = Math.max(1e-6, settings.traceFadeShare);
+  const point = { x: 0, y: 0 };
+  for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
+    const { fixes, head } = tracks[trackIndex];
+    const last = fixes.length + (head ? 1 : 0) - 1;
+    if (last < 1) continue;
+
+    for (let index = 0; index <= last; index += 1) {
+      const isFix = index < fixes.length;
+      if (isFix) fixPoint(fixes[index], anchor, point);
+      const x = (isFix ? point.x : head.x) + offsetX;
+      const y = (isFix ? point.y : head.y) + offsetY;
+      const t = index / last;
+      visit(trackIndex, index, x, y, smoothstep(t / edge) * smoothstep((1 - t) / edge), isFix);
+    }
   }
+}
+
+// The birds' tracks: a line and nodes each, transparent at both ends. offset shifts
+// viewport px into the canvas's space. Draws in batches (see traceAlphaLevels).
+function drawTrace(context, tracks, anchor, settings, { offsetX = 0, offsetY = 0, alpha: reveal = 1 }) {
+  if (reveal <= 0.002) return;
+  const levels = Math.max(1, Math.round(settings.traceAlphaLevels));
+  const groups = Math.max(1, Math.round(settings.traceBatchGroups));
+  const lineAlpha = settings.traceLineAlpha * reveal;
+  const nodeAlpha = settings.traceNodeAlpha * reveal;
+  const radius = settings.traceNodeRadius;
+  // One path per group and alpha level: batch index = group * (levels + 1) + level.
+  const lines = new Array(groups * (levels + 1));
+  const nodes = new Array(groups * (levels + 1));
+
+  let group = 0;
+  let previousX = 0;
+  let previousY = 0;
+  let previousWeight = 0;
+  // Level of the line run in progress (-1: none): a run continues in one path.
+  let runLevel = -1;
+  forEachTracePoint(tracks, anchor, settings, offsetX, offsetY, (trackIndex, index, x, y, weight, isFix) => {
+    if (index === 0) {
+      group = (trackIndex % groups) * (levels + 1);
+      runLevel = -1;
+    } else {
+      const segmentWeight = (previousWeight + weight) / 2;
+      const level = Math.round(segmentWeight * levels);
+      if (segmentWeight * lineAlpha < 0.002 || level === 0) {
+        runLevel = -1;
+      } else {
+        const path = (lines[group + level] ??= new Path2D());
+        if (level !== runLevel) {
+          path.moveTo(previousX, previousY);
+          runLevel = level;
+        }
+        path.lineTo(x, y);
+      }
+    }
+
+    const level = Math.round(weight * levels);
+    if (isFix && weight * nodeAlpha >= 0.002 && level > 0) {
+      const path = (nodes[group + level] ??= new Path2D());
+      path.moveTo(x + radius, y);
+      path.arc(x, y, radius, 0, TAU);
+    }
+
+    previousX = x;
+    previousY = y;
+    previousWeight = weight;
+  });
+
   context.strokeStyle = settings.traceColor;
   context.fillStyle = settings.traceColor;
   context.lineWidth = 1;
   context.lineCap = "round";
-
-  const edge = Math.max(1e-6, settings.traceFadeShare);
-  const points = [];
-  const point = {};
-  for (const { fixes, head } of tracks) {
-    points.length = 0;
-    for (const fix of fixes) {
-      fixPoint(fix, anchor, point);
-      points.push({ x: point.x + offsetX, y: point.y + offsetY, node: true });
+  context.lineJoin = "round";
+  for (let index = 0; index < lines.length; index += 1) {
+    const level = index % (levels + 1);
+    if (lines[index]) {
+      context.globalAlpha = (level / levels) * lineAlpha;
+      context.stroke(lines[index]);
     }
-    if (head) points.push({ x: head.x + offsetX, y: head.y + offsetY, node: false });
-    if (points.length < 2) continue;
-
-    const last = points.length - 1;
-    for (let index = 0; index <= last; index += 1) {
-      const t = index / last;
-      points[index].weight = smoothstep(t / edge) * smoothstep((1 - t) / edge);
-    }
-
-    for (let index = 1; index <= last; index += 1) {
-      const from = points[index - 1];
-      const to = points[index];
-      const alpha = ((from.weight + to.weight) / 2) * settings.traceLineAlpha * reveal;
-      if (alpha < 0.002) continue;
-      context.globalAlpha = alpha;
-      context.beginPath();
-      context.moveTo(from.x, from.y);
-      context.lineTo(to.x, to.y);
-      context.stroke();
-    }
-
-    for (const p of points) {
-      const alpha = p.weight * settings.traceNodeAlpha * reveal;
-      if (!p.node || alpha < 0.002) continue;
-      context.globalAlpha = alpha;
-      context.beginPath();
-      context.arc(p.x, p.y, settings.traceNodeRadius, 0, TAU);
-      context.fill();
+    if (nodes[index]) {
+      context.globalAlpha = (level / levels) * nodeAlpha;
+      context.fill(nodes[index]);
     }
   }
-  context.restore();
+  context.globalAlpha = 1;
 }
 
-// Draws one frame; returns how many birds were drawn and how many are hidden by the globe.
-function drawFlock(context, birds, width, height, elapsed, path, globe, settings, flockAlpha, devicePixelRatio, trace) {
-  const { formationSpread } = settings;
-  context.clearRect(0, 0, width, height);
-  context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  drawTrace(
-    context,
-    trace.tracks.map(track => ({ fixes: track.fixes, head: track.tracking ? track.bird : null })),
-    globe,
-    trace.anchor,
-    settings,
-    {
-      clipGlobe: true,
-      width,
-      height,
-      alpha: elapsed < settings.traceRevealDelay
-        ? 0
-        : fadeInFactor(elapsed - settings.traceRevealDelay, settings)
-    }
-  );
+// Scratch for updateFlock, reused every frame so the animation allocates (almost) nothing.
+const route = { x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, depth: 0, orbit: 0, entry: 0 };
+const probe = { ...route };
 
+/**
+ * Moves the flock to elapsed ms and leaves each bird's pose on it, for the renderer:
+ * visible (on screen and not hidden behind the globe); front (on the near side of the
+ * globe's orbit, so drawn over the globe); x, y (viewport px) and z (px towards the
+ * viewer, 0 off the orbit); scale (size); angle (heading on screen, radians) and pitch
+ * (towards the viewer); turn (-1..1, how hard the flock banks; negative shows the
+ * bellies); wingBank and tone (the canvas renderer's bank and colour); flap, fold and
+ * wobble (the wingbeat, see updateWingbeat). Returns how many birds are visible and how
+ * many are hidden by the globe.
+ */
+function updateFlock(birds, width, height, elapsed, path, globe, settings) {
+  const { formationSpread } = settings;
   const flockSpread = Math.min(width, height) * formationSpread;
   const visibilityMargin = 90;
   const seconds = elapsed * 0.001;
-  const route = { x: 0, y: 0, dx: 0, dy: 0, depth: 0, orbit: 0, entry: 0 };
-  const probe = { ...route };
-  const front = [];
   let drawn = 0;
   let hidden = 0;
 
@@ -486,18 +571,9 @@ function drawFlock(context, birds, width, height, elapsed, path, globe, settings
   const flockLength = Math.max(1e-6, leadProgress - tailProgress);
   const waveLag = settings.turnWaveDelay / settings.duration;
 
-  // Birds on the far side of the orbit are drawn first, with the globe's disc cut out;
-  // birds on the near side are drawn afterwards, over the globe.
-  if (globe) {
-    context.save();
-    context.beginPath();
-    context.rect(0, 0, width, height);
-    context.arc(globe.x, globe.y, globe.r, 0, TAU);
-    context.clip("evenodd");
-  }
-
   for (const bird of birds) {
     const { progress } = bird;
+    bird.visible = false;
 
     routeAt(progress, path, route);
 
@@ -522,6 +598,7 @@ function drawFlock(context, birds, width, height, elapsed, path, globe, settings
     const behind = Boolean(globe) && route.depth < 0;
     bird.x = x;
     bird.y = y;
+    bird.z = route.z;
 
     if (behind && Math.hypot(x - globe.x, y - globe.y) < globe.r - size * 1.5) {
       hidden += 1;
@@ -548,39 +625,81 @@ function drawFlock(context, birds, width, height, elapsed, path, globe, settings
     // Rolling anticlockwise on screen shows the bellies, clockwise the backs.
     const tone = 0.5 + settings.toneContrast * (smoothstep(0.5 - 0.5 * turn) - 0.5);
     const bank = Math.sin(bird.bankPhase + seconds * bird.lateralFrequency) * 0.055;
-    const args = [
-      context,
-      bird,
-      x,
-      y,
-      size,
-      Math.atan2(route.dy, route.dx) + bank,
-      seconds,
-      wingBank,
-      flockAlpha,
-      devicePixelRatio,
-      tone,
-      settings
-    ];
-    if (globe && !behind) front.push(args);
-    else drawBird(...args);
+    bird.scale = size;
+    bird.angle = Math.atan2(route.dy, route.dx) + bank;
+    bird.pitch = Math.atan2(route.dz, tangentLength);
+    bird.turn = turn;
+    bird.wingBank = wingBank;
+    bird.tone = tone;
+    updateWingbeat(bird, seconds);
+    bird.front = Boolean(globe) && !behind;
+    bird.visible = true;
     drawn += 1;
   }
 
-  if (globe) {
-    context.restore();
-    for (const args of front) drawBird(...args);
-  }
-  context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  context.globalAlpha = 1;
   return { drawn, hidden };
+}
+
+/**
+ * The default renderer: Canvas 2D. A renderer is { canvas, resize(width, height,
+ * devicePixelRatio), draw(frame), dispose() }; startFlockIntro styles and places the
+ * canvas and calls draw once a frame with { birds (posed by updateFlock), trace
+ * ({ tracks, anchor }), globe (screen circle or null), width, height, flockAlpha,
+ * traceAlpha, settings }. Throws if it cannot render.
+ */
+export function createCanvasRenderer() {
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d", { alpha: true });
+  if (!context) throw new Error("Canvas 2D is unavailable");
+  let devicePixelRatio = 1;
+
+  return {
+    canvas,
+    resize(width, height, ratio) {
+      devicePixelRatio = ratio;
+      const pixelWidth = Math.max(1, Math.round(width * ratio));
+      const pixelHeight = Math.max(1, Math.round(height * ratio));
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    },
+    // The tracks and the birds on the far side of the orbit are drawn first, then the
+    // globe's disc is cut out of them; birds on the near side are drawn last, over it.
+    draw({ birds, trace, globe, width, height, flockAlpha, traceAlpha, settings }) {
+      context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      context.clearRect(0, 0, width, height);
+      drawTrace(context, trace.tracks, trace.anchor, settings, { alpha: traceAlpha });
+
+      for (const bird of birds) {
+        if (bird.visible && !bird.front) drawBird(context, bird, flockAlpha, devicePixelRatio, settings);
+      }
+      if (globe) {
+        // One cut-out instead of clipping every draw to the outside of the disc.
+        context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+        context.globalAlpha = 1;
+        context.globalCompositeOperation = "destination-out";
+        context.beginPath();
+        context.arc(globe.x, globe.y, globe.r, 0, TAU);
+        context.fill();
+        context.globalCompositeOperation = "source-over";
+        for (const bird of birds) {
+          if (bird.visible && bird.front) drawBird(context, bird, flockAlpha, devicePixelRatio, settings);
+        }
+      }
+      context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      context.globalAlpha = 1;
+    },
+    dispose() {}
+  };
 }
 
 /**
  * Start one flock intro. The promise always settles with a status object so
  * cancellation and rendering failures can be handled without rejecting page setup.
+ * renderer: a function of the settings that returns a renderer (see
+ * createCanvasRenderer, the default).
  */
-export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnchor } = {}) {
+export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnchor, renderer: createRenderer = createCanvasRenderer } = {}) {
   const settings = { ...FLOCK_CONFIG, ...config };
   settings.bellyPalette = config.bellyPalette || FLOCK_CONFIG.bellyPalette;
   settings.backPalette = config.backPalette || FLOCK_CONFIG.backPalette;
@@ -592,7 +711,7 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
 
   let resolveOutcome;
   let canvas = null;
-  let context = null;
+  let view = null;
   let frameId = null;
   let status = "running";
   let lastFrameTime = 0;
@@ -640,9 +759,10 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
     if (canvas?.parentNode) {
       canvas.parentNode.removeChild(canvas);
     }
+    view?.dispose();
 
     canvas = null;
-    context = null;
+    view = null;
     birds = [];
   };
 
@@ -660,19 +780,15 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
   };
 
   const resizeCanvas = () => {
-    if (!canvas || !context) return;
+    if (!canvas || !view) return;
 
     width = window.innerWidth;
     height = window.innerHeight;
     devicePixelRatio = Math.min(settings.maxDevicePixelRatio, window.devicePixelRatio || 1);
 
-    const pixelWidth = Math.max(1, Math.round(width * devicePixelRatio));
-    const pixelHeight = Math.max(1, Math.round(height * devicePixelRatio));
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    view.resize(width, height, devicePixelRatio);
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
-    context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
     if (path) updateLayout();
   };
 
@@ -702,19 +818,19 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
       layoutUpdatedAt = elapsed;
     }
 
-    const { drawn, hidden } = drawFlock(
-      context,
+    const { drawn, hidden } = updateFlock(birds, width, height, elapsed, path, globe, settings);
+    view.draw({
       birds,
+      trace,
+      globe,
       width,
       height,
-      elapsed,
-      path,
-      globe,
-      settings,
-      settings.alpha * fadeInFactor(elapsed, settings),
-      devicePixelRatio,
-      trace
-    );
+      flockAlpha: settings.alpha * fadeInFactor(elapsed, settings),
+      traceAlpha: elapsed < settings.traceRevealDelay
+        ? 0
+        : fadeInFactor(elapsed - settings.traceRevealDelay, settings),
+      settings
+    });
 
     // Log GPS fixes for each bird while it is on its route, until it nears the globe.
     for (const track of trace.tracks) {
@@ -723,6 +839,7 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
         track.stopped = true;
       }
       track.tracking = !track.stopped && bird.progress > 0 && bird.progress < 1;
+      track.head = track.tracking ? bird : null;
       if (track.tracking && elapsed >= track.nextFixAt) {
         track.nextFixAt = elapsed + settings.traceInterval;
         track.fixes.push(makeFix(
@@ -756,13 +873,11 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
       return { promise, cancel: handleAbort };
     }
 
-    canvas = document.createElement("canvas");
+    view = createRenderer(settings);
+    canvas = view.canvas;
     canvas.className = "homepage-flock-canvas";
     canvas.setAttribute("aria-hidden", "true");
     canvas.tabIndex = -1;
-
-    context = canvas.getContext("2d", { alpha: true, desynchronized: true });
-    if (!context) throw new Error("Canvas 2D is unavailable");
 
     (document.body || document.documentElement).appendChild(canvas);
     resizeCanvas();
@@ -788,6 +903,7 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
     trace.tracks = birds.filter(() => Math.random() < settings.traceShare).map(bird => ({
       bird,
       fixes: [],
+      head: null,
       nextFixAt: randomBetween(0, settings.traceInterval),
       tracking: false,
       stopped: false
@@ -842,7 +958,7 @@ export function pinFlockTrace(tracks, { getAnchor, config = {} } = {}) {
 
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
-    drawTrace(context, items, null, getAnchor?.() || null, settings, {
+    drawTrace(context, items, getAnchor?.() || null, settings, {
       offsetX: window.scrollX,
       offsetY: window.scrollY
     });

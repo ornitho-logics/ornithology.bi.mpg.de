@@ -1,0 +1,14 @@
+{
+  "name": "ornithology-site-vendor",
+  "private": true,
+  "type": "module",
+  "description": "Builds js/vendor/globe.gl.js (globe.gl and three.js, one copy of three) and js/vendor/LICENSES.txt.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "globe.gl": "2.46.2",
+    "three": "0.187.0"
+  }
+}

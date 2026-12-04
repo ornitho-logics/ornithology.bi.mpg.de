@@ -10,10 +10,11 @@ This project uses the following software:
 * **quarto**: [quarto ](https://quarto.org/) for dynamic document creation.
 * **quarto extension**: [quarto fontawesome](https://github.com/quarto-ext/fontawesome) for using fa in quarto.
 * **globe.gl**: [globe.gl ](https://globe.gl/) for interactive 3D globes.
+* **three.js**: [three.js ](https://threejs.org/) for the homepage's 3D flock (and under globe.gl).
 * **marked**: [marked ](https://marked.js.org/) for markdown parsing.
 * **bootbox**: [bootbox ](https://bootboxjs.com/) for modal windows and dialogs.
 * **d3js**: [d3js ](https://d3js.org) for csv parsing and data visualization.
-* **index-array-by**: [index-array-by ](https://github.com/jsocke/index-array-by) for array indexing utilities.
+* **esbuild**: [esbuild ](https://esbuild.github.io/) for bundling the homepage scripts.
 
 
 ### How to contribute
@@ -69,6 +70,17 @@ This project uses the following software:
   sapply(require, character.only = TRUE, quietly = TRUE)
 
   ```
+
+  __homepage scripts__
+
+  * `js/`: our code, plain ES modules: `my_globe.gl.js` (the globe page), `flock3d.js` and `flock.js` (the flock). Edit them directly; when you change one, bump the `?v=` where it is imported (`index.qmd`, `my_globe.gl.js` or `flock3d.js`) so browsers fetch the new version.
+  * `js/vendor/`: third-party code, with its licences in `js/vendor/LICENSES.txt`. `globe.gl.js` (globe.gl and three.js, one shared copy) is built from npm in `_vendor/`. Rebuild it only to upgrade them, or when the flock needs another three.js class (add it in `_vendor/globe.gl.js`). Needs [Node.js](https://nodejs.org/):
+
+```sh
+  cd _vendor
+  npm install
+  npm run build
+```
 
   __quarto extensions__
 

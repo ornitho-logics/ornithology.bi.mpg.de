@@ -5,13 +5,11 @@ lightbox: false
 ---
 
 ```{=HTML}
-<script src="./js/jquery.js?v=2026-01-11"></script>
-<script src="./js/d3js-dvs.js?v=2026-01-11"></script>
-<script src="./js/index-array-by.js?v=2026-01-11"></script>
-<script src="./js/globe.gl.js?v=2026-01-11"></script>
-<script type="module" src="./js/my_globe.gl.js?v=2026-12-03s"></script>
-<script src="./js/bootbox.js?v=2026-01-11"></script>
-<script src="./js/marked.js?v=2026-01-11"></script>
+<script src="./js/vendor/jquery.js?v=2026-01-11"></script>
+<script src="./js/vendor/d3-dsv.js?v=2026-01-11"></script>
+<script src="./js/vendor/bootbox.js?v=2026-01-11"></script>
+<script src="./js/vendor/marked.js?v=2026-01-11"></script>
+<script type="module" src="./js/my_globe.gl.js?v=2026-12-04e"></script>
 
 <section class="globe-page homepage-hero" aria-labelledby="homepage-title">
   <div class="homepage-copy">

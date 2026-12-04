@@ -413,7 +413,7 @@ body:has(.homepage-hero) .navbar-title {
 
 .globe-wrap {
   // The globe's canvas overhangs its box on every side, so the globe can be drawn large
-  // (see GLOBE_FILL in my_globe.gl.js) without its atmosphere meeting the canvas edges,
+  // (see GLOBE_FILL in js/my_globe.gl.js) without its atmosphere meeting the canvas edges,
   // which would show as a square.
   --globe-bleed: 14%;
   position: relative;
