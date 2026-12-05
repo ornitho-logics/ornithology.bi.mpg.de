@@ -2,7 +2,7 @@
 // https://github.com/vasturiano/globe.gl/issues/8
 
 import { Globe } from "./vendor/globe.gl.js?v=ece50bd2f5";
-import { FLOCK_CONFIG, pinFlockTrace, startFlockIntro } from "./flock3d.js?v=2026-12-04e";
+import { FLOCK_CONFIG, pinFlockTrace, startFlockIntro } from "./flock3d.js?v=2026-12-05f";
 
 // Both made by R/globe_tracks.R.
 const globe_path = "./CONTENT/main/basemap.webp";

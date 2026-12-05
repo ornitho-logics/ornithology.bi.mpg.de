@@ -9,7 +9,7 @@ lightbox: false
 <script src="./js/vendor/d3-dsv.js?v=2026-01-11"></script>
 <script src="./js/vendor/bootbox.js?v=2026-01-11"></script>
 <script src="./js/vendor/marked.js?v=2026-01-11"></script>
-<script type="module" src="./js/my_globe.gl.js?v=2026-12-04e"></script>
+<script type="module" src="./js/my_globe.gl.js?v=2026-12-05f"></script>
 
 <section class="globe-page homepage-hero" aria-labelledby="homepage-title">
   <div class="homepage-copy">

@@ -1,0 +1,8 @@
+# Browsers must ask for a fresh copy of each page on every visit (a quick "304 Not
+# Modified" when nothing changed), so a deploy shows up at once. Scripts and styles are
+# loaded with ?v= versions (see README), so they can stay cached.
+<IfModule mod_headers.c>
+  <FilesMatch "\.html?$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

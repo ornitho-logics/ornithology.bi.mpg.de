@@ -87,6 +87,33 @@ export const FLOCK_CONFIG = Object.freeze({
   // (the soft band); within one batch an overlap is drawn once.
   traceAlphaLevels: 24,
   traceBatchGroups: 8,
+  // The nomad: one bird of the flock that does not stop behind the globe. It flies on
+  // round the far side, comes back into view at the left limb (emergeAngle) on an orbit
+  // tilted the other way (orbitTilt; the tilt changes while it is out of sight), so it
+  // crosses the globe's face above where the flock did. At leaveAngle it breaks away and
+  // wanders off the page, logging a track of its own. It keeps the flock's speed;
+  // progressOffset places it in the flock.
+  // Each flight picks its own route within the *Range settings: the tilt, where it leaves
+  // the orbit, the bearing it heads off on (degrees from the globe's centre, clockwise
+  // from east, so -90 is straight up) and how it wanders: wanderWaves sine waves across
+  // its course, each wanderAmplitudeRange globe radii and wanderCyclesRange cycles over
+  // the way off the page.
+  nomad: Object.freeze({
+    enabled: true,
+    progressOffset: -0.03,
+    depth: 0.85,
+    // In the flock it is a bird like the others; behind the globe, alone, it grows to
+    // sizeScale times the largest birds of the flock.
+    sizeScale: 1.5,
+    meanderAmplitude: 8,
+    orbitTiltRange: [-0.45, -0.15],
+    emergeAngle: Math.PI * 1.5,
+    leaveAngleRange: [Math.PI * 2 + 0.25, Math.PI * 2 + 0.85],
+    exitBearingRange: [-80, -10],
+    wanderWaves: 2,
+    wanderAmplitudeRange: [0.06, 0.2],
+    wanderCyclesRange: [0.8, 2.2]
+  }),
   sizeRange: [2.4, 4.6],
   wingbeatRange: [4, 7],
   rotationRampDuration: 100,
@@ -157,6 +184,24 @@ function makeBird(index, clusterCount, clusterOffsets, clusterLateral, settings)
     flap: 0,
     fold: 0
   };
+}
+
+// The nomad starts as one of the flock, near the middle of it (see nomad in FLOCK_CONFIG).
+function makeNomad(settings) {
+  const { nomad, duration, travelDurationRatioRange: [shortest, longest] } = settings;
+  return Object.assign(makeBird(0, 1, [0], [0], settings), {
+    nomad: true,
+    delay: duration * settings.entryStagger * 0.5,
+    travelDuration: duration * (shortest + longest) / 2,
+    progressOffset: nomad.progressOffset,
+    lateralOffset: 0,
+    lateralOffsetEnd: 0,
+    lateralAmplitude: nomad.meanderAmplitude,
+    depth: nomad.depth,
+    size: lerp(settings.sizeRange[0], settings.sizeRange[1], 0.25 + nomad.depth * 0.75),
+    aloneSize: settings.sizeRange[1] * nomad.sizeScale,
+    opacity: lerp(0.46, 0.9, nomad.depth)
+  });
 }
 
 // Adds a wing to the current path. It changes the transform: reset it afterwards.
@@ -299,8 +344,8 @@ function screenPath(width, height) {
 // Point and (per-radian) screen tangent on the tilted orbit around the globe.
 // depth is +1 nearest the viewer, -1 directly behind the globe; z (and its rate dz) is
 // the same in px towards the viewer, for an orbit tilted by asin(tilt).
-function orbitAt(angle, path, route) {
-  const { globe, radius, tilt } = path;
+function orbitAt(angle, path, route, tilt = path.tilt) {
+  const { globe, radius } = path;
   const sin = Math.sin(angle);
   const cos = Math.cos(angle);
   route.x = globe.x + radius * sin;
@@ -360,6 +405,131 @@ function globePath(width, height, globe, settings) {
   return path;
 }
 
+// The nomad's route for one flight, picked within the nomad settings' ranges.
+function makeNomadPlan(nomad) {
+  const pick = ([min, max]) => randomBetween(min, max);
+  return {
+    orbitTilt: pick(nomad.orbitTiltRange),
+    emergeAngle: nomad.emergeAngle,
+    leaveAngle: pick(nomad.leaveAngleRange),
+    exitBearing: (pick(nomad.exitBearingRange) * Math.PI) / 180,
+    wander: Array.from({ length: nomad.wanderWaves }, () => ({
+      amplitude: pick(nomad.wanderAmplitudeRange) * (Math.random() < 0.5 ? -1 : 1),
+      cycles: pick(nomad.wanderCyclesRange),
+      phase: randomBetween(0, TAU)
+    }))
+  };
+}
+
+// The nomad's route: the flock's (base) for progress 0-1, then on round the orbit (lap:
+// from the flock's exit to leaveAngle, the tilt easing to the nomad's by emergeAngle) up
+// to lapEnd, then a wandering curve off the page up to end. Progress keeps the flock's px
+// per unit. Without the globe it is the flock's route. nomad: the plan (makeNomadPlan).
+function nomadPath(base, width, height, nomad) {
+  const path = { kind: "nomad", base, lap: null, end: 1 };
+  if (base.kind !== "globe") return path;
+  const lap = {
+    globe: base.globe,
+    radius: base.radius,
+    depthScale: base.depthScale,
+    from: base.to,
+    to: nomad.leaveAngle,
+    emerge: nomad.emergeAngle,
+    tiltFrom: base.tilt,
+    tiltTo: nomad.orbitTilt
+  };
+  const baseLength = (base.radius * (base.to - base.from)) / (1 - base.split);
+  const lapLength = lap.radius * (lap.to - lap.from);
+
+  const leave = {};
+  orbitAt(lap.to, lap, leave, lap.tiltTo);
+  // Exit where the bearing from the globe's centre leaves the page (with a margin).
+  const { globe } = base;
+  const bearingX = Math.cos(nomad.exitBearing);
+  const bearingY = Math.sin(nomad.exitBearing);
+  const margin = 0.12 * Math.max(width, height);
+  const reach = Math.min(
+    bearingX > 1e-3 ? (width + margin - globe.x) / bearingX : bearingX < -1e-3 ? (-margin - globe.x) / bearingX : Infinity,
+    bearingY > 1e-3 ? (height + margin - globe.y) / bearingY : bearingY < -1e-3 ? (-margin - globe.y) / bearingY : Infinity
+  );
+  const exit = { x: globe.x + bearingX * reach, y: globe.y + bearingY * reach };
+  const distance = Math.hypot(exit.x - leave.x, exit.y - leave.y);
+  const speed = Math.hypot(leave.dx, leave.dy) || 1;
+  path.curve = [
+    { x: leave.x, y: leave.y },
+    { x: leave.x + (leave.dx / speed) * distance * 0.35, y: leave.y + (leave.dy / speed) * distance * 0.35 },
+    { x: lerp(leave.x, exit.x, 0.7), y: lerp(leave.y, exit.y, 0.7) },
+    exit
+  ];
+  path.wander = nomad.wander.map(wave => ({ ...wave, amplitude: wave.amplitude * globe.r }));
+  let departLength = 0;
+  const point = {};
+  let previousX = leave.x;
+  let previousY = leave.y;
+  for (let step = 1; step <= 64; step += 1) {
+    departureAt(step / 64, path, point);
+    departLength += Math.hypot(point.x - previousX, point.y - previousY);
+    previousX = point.x;
+    previousY = point.y;
+  }
+
+  path.lap = lap;
+  path.lapEnd = 1 + lapLength / baseLength;
+  // Where it comes back into view (it grows to its own size before then).
+  path.emergeProgress = 1 + ((path.lapEnd - 1) * (lap.emerge - lap.from)) / (lap.to - lap.from);
+  path.end = path.lapEnd + departLength / baseLength;
+  path.leaveDepth = leave.depth;
+  path.leaveZ = leave.z;
+  return path;
+}
+
+function nomadRouteAt(progress, path, route) {
+  const { lap } = path;
+  if (!lap || progress <= 1) {
+    routeAt(progress, path.base, route);
+    return;
+  }
+  route.entry = 1;
+  route.orbit = 1;
+  if (progress < path.lapEnd) {
+    const angle = lerp(lap.from, lap.to, (progress - 1) / (path.lapEnd - 1));
+    const tilt = lerp(lap.tiltFrom, lap.tiltTo, smoothstep((angle - lap.from) / (lap.emerge - lap.from)));
+    orbitAt(angle, lap, route, tilt);
+    return;
+  }
+  // Off the orbit: the depth (and size) eases back to neutral.
+  const s = clamp((progress - path.lapEnd) / (path.end - path.lapEnd), 0, 1);
+  departureAt(s, path, route);
+  route.depth = path.leaveDepth * (1 - s) ** 2;
+  route.z = path.leaveZ * (1 - s) ** 2;
+  route.dz = -2 * path.leaveZ * (1 - s);
+}
+
+// The nomad's way off the page at s (0-1): the curve, with the wander across it growing
+// over the first WANDER_RAMP of the way (so it leaves the orbit smoothly).
+const WANDER_RAMP = 0.35;
+function departureAt(s, path, route) {
+  bezierAt(s, path.curve, route);
+  let offset = 0;
+  let rate = 0;
+  for (const { amplitude, cycles, phase } of path.wander) {
+    const angle = TAU * cycles * s + phase;
+    offset += amplitude * (Math.sin(angle) - Math.sin(phase));
+    rate += amplitude * TAU * cycles * Math.cos(angle);
+  }
+  const ramp = smoothstep(s / WANDER_RAMP);
+  const rampRate = s < WANDER_RAMP ? (6 * (s / WANDER_RAMP) * (1 - s / WANDER_RAMP)) / WANDER_RAMP : 0;
+  const length = Math.hypot(route.dx, route.dy) || 1;
+  const normalX = -route.dy / length;
+  const normalY = route.dx / length;
+  const shift = ramp * offset;
+  const shiftRate = rampRate * offset + ramp * rate;
+  route.x += normalX * shift;
+  route.y += normalY * shift;
+  route.dx += normalX * shiftRate;
+  route.dy += normalY * shiftRate;
+}
+
 function bezierAt(t, curve, route) {
   const u = 1 - t;
   const [p0, p1, p2, p3] = curve;
@@ -379,6 +549,10 @@ function bezierAt(t, curve, route) {
 // Fills route with position, tangent, depth (-1..1, 0 = neutral; z and dz in px) and
 // orbit share (0 before the orbit, rising to 1 at its end).
 function routeAt(progress, path, route) {
+  if (path.kind === "nomad") {
+    nomadRouteAt(progress, path, route);
+    return;
+  }
   const t = clamp(progress, 0, 1);
   route.depth = 0;
   route.z = 0;
@@ -409,7 +583,7 @@ function routeAt(progress, path, route) {
 // Signed turn rate of the route (radians of heading per unit of progress).
 function turnRateAt(progress, path, probe) {
   const step = 0.015;
-  const from = clamp(progress, 0, 1 - step);
+  const from = clamp(progress, 0, (path.end ?? 1) - step);
   routeAt(from, path, probe);
   const heading = Math.atan2(probe.dy, probe.dx);
   routeAt(from + step, path, probe);
@@ -551,7 +725,7 @@ const probe = { ...route };
  * wobble (the wingbeat, see updateWingbeat). Returns how many birds are visible and how
  * many are hidden by the globe.
  */
-function updateFlock(birds, width, height, elapsed, path, globe, settings) {
+function updateFlock(birds, width, height, elapsed, flockPath, nomadRoute, globe, settings) {
   const { formationSpread } = settings;
   const flockSpread = Math.min(width, height) * formationSpread;
   const visibilityMargin = 90;
@@ -565,6 +739,7 @@ function updateFlock(birds, width, height, elapsed, path, globe, settings) {
   for (const bird of birds) {
     const progress = (elapsed - bird.delay) / bird.travelDuration + bird.progressOffset;
     bird.progress = progress;
+    if (bird.nomad) continue;
     if (progress > leadProgress) leadProgress = progress;
     if (progress < tailProgress) tailProgress = progress;
   }
@@ -573,6 +748,9 @@ function updateFlock(birds, width, height, elapsed, path, globe, settings) {
 
   for (const bird of birds) {
     const { progress } = bird;
+    // The nomad flies with the flock until it carries on round the globe alone.
+    const alone = Boolean(bird.nomad) && progress > 1;
+    const path = bird.nomad ? nomadRoute : flockPath;
     bird.visible = false;
 
     routeAt(progress, path, route);
@@ -594,7 +772,10 @@ function updateFlock(birds, width, height, elapsed, path, globe, settings) {
     );
     const x = route.x + normalX * lateral;
     const y = route.y + normalY * lateral;
-    const size = bird.size * (1 + settings.orbitDepthScale * route.depth);
+    const ownSize = alone && path.lap
+      ? lerp(bird.size, bird.aloneSize, smoothstep((progress - 1) / (path.emergeProgress - 1)))
+      : bird.size;
+    const size = ownSize * (1 + settings.orbitDepthScale * route.depth);
     const behind = Boolean(globe) && route.depth < 0;
     bird.x = x;
     bird.y = y;
@@ -616,11 +797,11 @@ function updateFlock(birds, width, height, elapsed, path, globe, settings) {
 
     // Bank with the wave: from where the leader was when the wave reached this bird,
     // so the whole flock rolls (and flashes) almost together.
-    const waveShare = (leadProgress - progress) / flockLength;
-    const waveProgress = leadProgress - waveLag * waveShare;
+    const waveShare = alone ? 0 : clamp((leadProgress - progress) / flockLength, 0, 1);
+    const waveProgress = alone ? progress : leadProgress - waveLag * waveShare;
     const waveTime = elapsed - settings.turnWaveDelay * waveShare;
     const roll = settings.rollAmplitude * Math.sin((TAU * waveTime) / settings.rollPeriod);
-    const turn = clamp(turnRateAt(waveProgress, path, probe) / settings.turnRateForFullBank + roll, -1, 1);
+    const turn = clamp(turnRateAt(waveProgress, alone ? nomadRoute : flockPath, probe) / settings.turnRateForFullBank + roll, -1, 1);
     const wingBank = settings.turnBank * turn;
     // Rolling anticlockwise on screen shows the bellies, clockwise the backs.
     const tone = 0.5 + settings.toneContrast * (smoothstep(0.5 - 0.5 * turn) - 0.5);
@@ -705,6 +886,7 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
   settings.backPalette = config.backPalette || FLOCK_CONFIG.backPalette;
   settings.sizeRange = config.sizeRange || FLOCK_CONFIG.sizeRange;
   settings.wingbeatRange = config.wingbeatRange || FLOCK_CONFIG.wingbeatRange;
+  settings.nomad = { ...FLOCK_CONFIG.nomad, ...config.nomad };
   settings.alpha = clamp(settings.alpha, 0, 1);
   settings.rotationTriggerProgress = clamp(settings.rotationTriggerProgress, 0, 1);
   settings.fadeInStartRatio = clamp(settings.fadeInStartRatio, 0, 1);
@@ -726,6 +908,10 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
   let globe = null;
   let anchor = null;
   let path = null;
+  let nomadRoute = null;
+  let nomad = null;
+  // One route for the nomad per flight; nomadPath fits it to the layout.
+  const nomadPlan = makeNomadPlan(settings.nomad);
 
   // The globe counts only while its centre is on screen; otherwise use the default route.
   const updateLayout = () => {
@@ -735,6 +921,7 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
       ? circle
       : null;
     path = globe ? globePath(width, height, globe, settings) : screenPath(width, height);
+    nomadRoute = nomadPath(path, width, height, nomadPlan);
     // Tracks are anchored to a frame that ignores zoom (the globe's box) if given.
     anchor = globe ? (getAnchor?.() || globe) : null;
     trace.anchor = anchor;
@@ -818,7 +1005,7 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
       layoutUpdatedAt = elapsed;
     }
 
-    const { drawn, hidden } = updateFlock(birds, width, height, elapsed, path, globe, settings);
+    const { drawn, hidden } = updateFlock(birds, width, height, elapsed, path, nomadRoute, globe, settings);
     view.draw({
       birds,
       trace,
@@ -832,13 +1019,19 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
       settings
     });
 
-    // Log GPS fixes for each bird while it is on its route, until it nears the globe.
+    // Log GPS fixes for each bird while it is on its route, until it nears the globe. The
+    // nomad's departure is a track of its own, logged once it is clear of the globe.
     for (const track of trace.tracks) {
       const { bird } = track;
-      if (globe && Math.hypot(bird.x - globe.x, bird.y - globe.y) < globe.r * (1 + settings.traceStopGap)) {
-        track.stopped = true;
+      const near = Boolean(globe) &&
+        Math.hypot(bird.x - globe.x, bird.y - globe.y) < globe.r * (1 + settings.traceStopGap);
+      if (track.departure) {
+        track.tracking = !near && Boolean(nomadRoute.lap) &&
+          bird.progress > nomadRoute.lapEnd && bird.progress < nomadRoute.end;
+      } else {
+        if (near) track.stopped = true;
+        track.tracking = !track.stopped && bird.progress > 0 && bird.progress < 1;
       }
-      track.tracking = !track.stopped && bird.progress > 0 && bird.progress < 1;
       track.head = track.tracking ? bird : null;
       if (track.tracking && elapsed >= track.nextFixAt) {
         track.nextFixAt = elapsed + settings.traceInterval;
@@ -858,8 +1051,11 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
       onPass?.();
     }
 
-    // Done once every bird has gone (behind the globe or off screen), with a hard stop.
-    if ((elapsed >= settings.duration * 0.5 && drawn === 0) || elapsed >= settings.duration * 1.6) {
+    // Done once every bird has gone (behind the globe or off screen) and the nomad has
+    // left, with a hard stop.
+    const nomadFlying = Boolean(nomad) && nomad.progress < nomadRoute.end;
+    const hardStop = settings.duration * 1.6 + (nomad ? (nomadRoute.end - 1) * nomad.travelDuration : 0);
+    if ((elapsed >= settings.duration * 0.5 && drawn === 0 && !nomadFlying) || elapsed >= hardStop) {
       finish("completed");
       return;
     }
@@ -898,16 +1094,23 @@ export function startFlockIntro({ signal, config = {}, onPass, getGlobe, getAnch
     for (let index = 0; index < count; index += 1) {
       birds[index] = makeBird(index, clusterCount, clusterOffsets, clusterLateral, settings);
     }
+    if (settings.nomad.enabled) {
+      nomad = makeNomad(settings);
+      birds.push(nomad);
+    }
 
     // One tag per tagged bird, each logging on its own schedule so the nodes don't line up.
-    trace.tracks = birds.filter(() => Math.random() < settings.traceShare).map(bird => ({
+    const makeTrack = (bird, departure = false) => ({
       bird,
+      departure,
       fixes: [],
       head: null,
       nextFixAt: randomBetween(0, settings.traceInterval),
       tracking: false,
       stopped: false
-    }));
+    });
+    trace.tracks = birds.filter(bird => bird.nomad || Math.random() < settings.traceShare).map(bird => makeTrack(bird));
+    if (nomad) trace.tracks.push(makeTrack(nomad, true));
 
     window.addEventListener("resize", resizeCanvas, { passive: true });
     window.addEventListener("orientationchange", resizeCanvas, { passive: true });

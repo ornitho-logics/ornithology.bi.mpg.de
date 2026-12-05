@@ -37,7 +37,7 @@ import {
   forEachTracePoint,
   pinFlockTrace,
   startFlockIntro as startFlock
-} from "./flock.js?v=2026-12-04e";
+} from "./flock.js?v=2026-12-05f";
 
 export { FLOCK_CONFIG, pinFlockTrace };
 
@@ -559,7 +559,7 @@ function createWebGLRenderer(settings) {
   const trace = createTraceLayer(settings);
   const traceScene = new Scene().add(trace.mesh);
 
-  const maxBirds = Math.max(settings.birdCount, settings.smallViewportBirdCount);
+  const maxBirds = Math.max(settings.birdCount, settings.smallViewportBirdCount) + 1;
   const geometry = createSandpiperGeometry();
   const pose = new InstancedBufferAttribute(new Float32Array(maxBirds * 2), 2);
   const back = new InstancedBufferAttribute(new Float32Array(maxBirds * 3), 3);

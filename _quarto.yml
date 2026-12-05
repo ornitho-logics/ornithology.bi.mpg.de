@@ -6,6 +6,7 @@ project:
   - "!CONTENT/projects/*/about.md"
   - "!readmme.md"
   resources: 
+    - .htaccess
     - CONTENT/data
     - CONTENT/biblio
     - CONTENT/main
